@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Go build artifacts (the compiled verifier binary, not the source dir)
+/attestation/snp-verifier/snp-verifier
+*.test
+*.out
+
+# Node (frontend tooling, if any)
+node_modules/
+
+# Secrets / certs — never commit
+*.pem
+*.key
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

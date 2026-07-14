@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sovereign Inference — reference chat</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main>
+    <h1>Sovereign Inference — reference chat</h1>
+    <p class="sub">
+      A reference client for the
+      <a href="https://github.com/igorrazumny/sovereign-inference">sovereign-inference</a>
+      gateway. Your history is encrypted under a key derived from your passphrase,
+      handed to the enclave only over an <em>attested</em> channel, stored server-side
+      as ciphertext (so it follows you across confidential VMs), and searched
+      <em>inside</em> the enclave. The operator never sees your messages, your
+      embeddings, or your queries.
+    </p>
+
+    <section id="lock">
+      <label>Backend URL
+        <input id="backend" type="text" value="http://localhost:8080" />
+      </label>
+      <label>User id
+        <input id="userid" type="text" value="alice" />
+      </label>
+      <label>Passphrase
+        <input id="passphrase" type="password" placeholder="derives your key; never sent" />
+      </label>
+      <button id="connect">Establish attested session</button>
+      <p id="lockstatus" class="status"></p>
+    </section>
+
+    <section id="app" class="hidden">
+      <div id="trust" class="trust"></div>
+
+      <div class="controls">
+        <label>Mode
+          <select id="mode">
+            <option value="debate">debate (panel + moderator)</option>
+            <option value="single">single model</option>
+          </select>
+        </label>
+        <div class="search">
+          <input id="query" type="text" placeholder="Search your encrypted history…" />
+          <button id="searchbtn" class="ghost">Search</button>
+        </div>
+      </div>
+
+      <div id="results" class="results hidden"></div>
+      <div id="log" class="log"></div>
+
+      <div class="composer">
+        <textarea id="input" rows="2" placeholder="Ask something… (Enter to send)"></textarea>
+        <button id="send">Send</button>
+      </div>
+    </section>
+
+    <footer class="foot">
+      Reference implementation — see
+      <a href="../docs/encrypted-history.md">docs/encrypted-history.md</a> for the
+      key model and threat model.
+    </footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

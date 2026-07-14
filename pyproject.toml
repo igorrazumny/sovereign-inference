@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sovereign-inference"
+version = "0.1.0"
+description = "Operator-blind AI inference gateway: confidential-VM serving, verifiable hardware attestation, and multi-model debate."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Igor Razumny" }]
+keywords = ["confidential-computing", "sev-snp", "attestation", "llm", "inference", "sovereignty"]
+
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "httpx>=0.27,<1.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.3,<3.0",
+    "cryptography>=42,<45",
+    "numpy>=1.26,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "respx>=0.21",
+    "ruff>=0.6",
+    "mypy>=1.10",
+]
+
+[project.scripts]
+sovereign-gateway = "sovereign_inference_gateway.app:main"
+verify-attestation = "sovereign_inference_client.cli:main"
+
+[project.urls]
+Homepage = "https://coldvault.ai"
+Architecture = "https://architecture.coldvault.ai"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["sovereign_inference_gateway", "sovereign_inference_client"]
+mypy_path = "src"
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+
+# numpy ships stubs that use 3.12+ `type` syntax; don't type-check its internals
+# (we target 3.11). Our own use of numpy is still checked at call sites.
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*"]
+follow_imports = "skip"
+follow_imports_for_stubs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-q"
