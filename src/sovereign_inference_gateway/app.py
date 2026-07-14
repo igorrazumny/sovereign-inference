@@ -97,23 +97,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/attestation")
     def attestation(
-        nonce: str = Query(..., min_length=8, max_length=64, description="Freshness nonce (<= 64 bytes)."),
+        nonce: str = Query(
+            ...,
+            min_length=8,
+            max_length=32,
+            description="Freshness nonce (UTF-8, 8..32 bytes).",
+        ),
     ) -> dict:
-        """Return a locally-verified, nonce-bound SEV-SNP attestation verdict.
+        """Return a locally-verified, channel-bound SEV-SNP attestation verdict.
 
-        Public — no auth. The response includes a nested ``evidence`` bundle a
-        third party re-checks offline. Do not trust the ``verified`` field;
-        verify the silicon yourself (see ``docs/verify-it-yourself.md``).
+        Public — no auth. ``report_data`` commits to both the caller's nonce
+        *and* this process's enclave X25519 public key (see
+        ``channel_binding``). The response includes a nested ``evidence``
+        bundle a third party re-checks offline. Do not trust the ``verified``
+        field; verify the silicon yourself (see ``docs/verify-it-yourself.md``).
         Returns 503 on attestation failure so a monitor cannot mistake a broken
         enclave for a healthy one.
         """
-        if len(nonce.encode("utf-8")) > 64:
-            raise HTTPException(status_code=422, detail="nonce must be <= 64 bytes")
         try:
-            verdict = verify_attestation(nonce, settings)
+            verdict = verify_attestation(
+                nonce,
+                settings,
+                enclave_public_key=app.state.enclave.public_key,
+            )
         except AttestationError as exc:
             raise HTTPException(status_code=503, detail=f"attestation unavailable: {exc}") from exc
-        return {**verdict, "nonce": nonce}
+        return {
+            **verdict,
+            "nonce": nonce,
+            "enclave_public_key": app.state.enclave.public_key_b64(),
+            "channel_binding": "sha256(nonce||pubkey||domain)||pubkey",
+        }
 
     @app.post("/v1/inference")
     def inference(req: InferenceRequest) -> dict:

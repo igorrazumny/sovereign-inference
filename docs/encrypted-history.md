@@ -44,11 +44,14 @@ without the operator getting it too?**
    so the same passphrase reconstructs the same key on any device. It is never
    sent anywhere in the clear.
 2. **The enclave publishes an attested key.** At boot the enclave generates an
-   ephemeral X25519 key pair and binds its public key into the SEV-SNP
-   attestation report (`report_data`). A client fetches the attestation, verifies
-   it against AMD's chain (`attestation/snp-verifier`), and thereby knows the
-   public key belongs to a genuine, current enclave running the expected
-   policy — not a key the operator substituted.
+   ephemeral X25519 key pair. Every `GET /v1/attestation?nonce=…` embeds a
+   **channel binding** into SEV-SNP `report_data`:
+   `SHA-256(nonce || pubkey || domain) || pubkey` (see
+   `src/sovereign_inference_gateway/channel_binding.py`). A client fetches the
+   attestation *and* the public key, verifies the report against AMD's chain
+   (`attestation/snp-verifier`), confirms the binding, and **refuses to wrap a
+   DEK** if either check fails (fail-closed). That is what stops the operator
+   from substituting their own key on `/v1/enclave-key`.
 3. **The client wraps the DEK to that key.** ECDH to the attested key, HKDF to an
    AES key, AES-256-GCM over the DEK (`wrap_dek`). Only the holder of the
    enclave private key can unwrap it.

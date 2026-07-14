@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     min_tcb_tee: int = Field(default=0, ge=0, le=255)
     min_tcb_snp: int = Field(default=0, ge=0, le=255)
     min_tcb_microcode: int = Field(default=0, ge=0, le=255)
+    # When set, the gateway (and Go verifier) require the SEV-SNP launch
+    # measurement to equal this hex string — workload identity pinning.
+    # Empty means "chip authenticity only" (legacy default; prefer pin in prod).
+    expected_measurement_hex: str | None = Field(
+        default=None,
+        description="Optional hex-encoded SEV-SNP measurement to pin (workload identity).",
+    )
 
     # --- Confidential history + search ---
     history_backend: str = Field(

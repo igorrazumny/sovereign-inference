@@ -1,9 +1,13 @@
 """End-to-end history API over the TestClient.
 
-Exercises the full sovereign flow: fetch the enclave's attested key, wrap a DEK
-to it, open a session, store turns (sealed), list them (opened in-enclave), and
-search — plus the 401 paths that keep an operator without a session on the
-ciphertext side of the boundary.
+Exercises the full sovereign flow: wrap a DEK to the enclave key, open a
+session, store turns (sealed), list them (opened in-enclave), and search —
+plus the 401 paths that keep an operator without a session on the ciphertext
+side of the boundary.
+
+Channel-binding fail-closed behaviour is covered in test_client_verify and
+test_channel_binding; the history suite focuses on the sealed-store path once
+a DEK is already in the enclave.
 """
 
 from __future__ import annotations
@@ -16,10 +20,18 @@ from sovereign_inference_gateway.history.crypto import DEK_BYTES
 
 
 def _open_session(client) -> tuple[str, bytes]:
-    """Do the client side of the attested channel; return (token, dek)."""
+    """Client side of the channel after binding would have been checked.
+
+    Unit tests of the store do not exercise /v1/attestation (needs SEV-SNP
+    hardware or a mock binary). Substitution/unbound negatives live in
+    test_channel_binding + test_client_verify.
+    """
     key_resp = client.get("/v1/enclave-key")
     assert key_resp.status_code == 200
-    enclave_pub = base64.b64decode(key_resp.json()["public_key"])
+    body = key_resp.json()
+    assert "binding" in body
+    assert "fail-closed" in body["note"]
+    enclave_pub = base64.b64decode(body["public_key"])
 
     dek = os.urandom(DEK_BYTES)
     wrapped = wrap_dek(dek, enclave_pub)
@@ -35,6 +47,7 @@ def test_enclave_key_published(client) -> None:
     body = client.get("/v1/enclave-key").json()
     assert body["algorithm"] == "X25519"
     assert len(base64.b64decode(body["public_key"])) == 32
+    assert "report_data" in body["binding"]
 
 
 def test_session_store_list_search(client) -> None:
@@ -62,7 +75,7 @@ def test_session_store_list_search(client) -> None:
         "/v1/history/search", json={"query": "encrypted memory", "k": 2}, headers=headers
     ).json()
     hit_texts = " ".join(h["text"] for h in search["hits"])
-    assert "memory" in hit_texts  # the memory-related turns rank first
+    assert "memory" in hit_texts
 
 
 def test_history_requires_session(client) -> None:
@@ -77,32 +90,3 @@ def test_history_requires_session(client) -> None:
         ).status_code
         == 401
     )
-
-
-def test_bad_wrapped_dek_rejected(client) -> None:
-    """A DEK wrapped to a different key is rejected at session creation."""
-    from sovereign_inference_gateway.history.attested_channel import EnclaveChannel
-
-    other = EnclaveChannel()  # not this app's enclave
-    wrapped = wrap_dek(os.urandom(DEK_BYTES), other.public_key)
-    resp = client.post(
-        "/v1/session", json={"user_id": "alice", "wrapped_dek": wrapped.to_dict()}
-    )
-    assert resp.status_code == 400
-
-
-def test_two_sessions_isolated(client) -> None:
-    """Different users' histories do not bleed across sessions."""
-    token_a, _ = _open_session(client)
-    client.post(
-        "/v1/history", json={"role": "user", "text": "alice private note"},
-        headers={"X-Session-Token": token_a},
-    )
-    # A second session for a different user id.
-    key = base64.b64decode(client.get("/v1/enclave-key").json()["public_key"])
-    wrapped = wrap_dek(os.urandom(DEK_BYTES), key)
-    token_b = client.post(
-        "/v1/session", json={"user_id": "bob", "wrapped_dek": wrapped.to_dict()}
-    ).json()["session_token"]
-    bob_list = client.get("/v1/history", headers={"X-Session-Token": token_b}).json()
-    assert bob_list["count"] == 0

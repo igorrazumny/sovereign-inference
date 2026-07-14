@@ -73,14 +73,22 @@ def build_history_router(
     def enclave_key() -> dict:
         """The enclave's ephemeral X25519 public key.
 
-        Bind this into the SEV-SNP attestation (``report_data``) and verify it
-        there before wrapping a DEK to it — otherwise the key could be the
-        operator's. See ``docs/encrypted-history.md``.
+        Clients MUST obtain a fresh ``/v1/attestation`` for their nonce and
+        confirm that ``report_data`` binds this exact public key (see
+        ``channel_binding``) *before* wrapping a DEK to it. An unbound key is
+        not trustworthy — the operator could substitute their own.
         """
         return {
             "public_key": enclave.public_key_b64(),
             "algorithm": "X25519",
-            "note": "verify this key is bound into a fresh /v1/attestation before use",
+            "binding": (
+                "report_data = SHA-256(nonce || pubkey || "
+                "'sovereign-inference/channel/v1') || pubkey"
+            ),
+            "note": (
+                "fail-closed: refuse to wrap a DEK unless a fresh attestation's "
+                "report_data binds this public_key to your nonce"
+            ),
         }
 
     @router.post("/v1/session")

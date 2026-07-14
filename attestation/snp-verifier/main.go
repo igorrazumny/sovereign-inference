@@ -1,15 +1,13 @@
-// snp-verifier collects a nonce-bound AMD SEV-SNP attestation report on the
+// snp-verifier collects a channel-bound AMD SEV-SNP attestation report on the
 // Confidential VM it runs on, verifies the AMD certificate chain
-// (VCEK -> ASK -> ARK) locally, validates the report against a fresh nonce and
-// a minimum TCB, and prints a self-contained evidence bundle that a third party
-// can re-verify offline with `go-sev-guest check`.
+// (VCEK -> ASK -> ARK) locally, validates the report against a channel binding
+// (freshness nonce + enclave X25519 public key) and optional workload
+// measurement pin, and prints a self-contained evidence bundle that a third
+// party can re-verify offline with `go-sev-guest check`.
 //
-// It deliberately does NOT pin the launch measurement (code/boot identity).
-// The proof it produces is that the workload runs on genuine AMD SEV-SNP
-// encrypted-compute hardware, bound to the caller's nonce — chip-rooted and
-// portable across SEV-SNP hosts. Proving that the exact published code runs
-// inside the enclave (workload identity) is a further layer; see the repo's
-// docs/threat-model.md.
+// report_data layout (64 bytes), matching Python channel_binding.py:
+//   [0:32]  SHA-256(nonce || enclave_pubkey || domain)
+//   [32:64] enclave X25519 public key (raw 32 bytes)
 //
 // Output contract:
 //   - success: one JSON object {"verified":true,...} to stdout, exit 0
@@ -19,6 +17,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -42,17 +41,35 @@ import (
 // block indefinitely. On expiry, verification errors out (never false-green).
 const kdsFetchTimeout = 15 * time.Second
 
-// buildReportData embeds the raw nonce bytes (<= 64, not hashed) into a 64-byte
-// report_data, zero-padded.
-func buildReportData(nonce string) ([64]byte, error) {
+// channelDomain must match Python channel_binding.CHANNEL_DOMAIN.
+const channelDomain = "sovereign-inference/channel/v1"
+
+const (
+	enclavePubKeyBytes = 32
+	maxNonceBytes      = 32
+)
+
+// buildReportData embeds SHA-256(nonce||pubkey||domain) || pubkey into the
+// 64-byte SEV-SNP report_data field.
+func buildReportData(nonce string, enclavePubKey []byte) ([64]byte, error) {
 	var rd [64]byte
 	if nonce == "" {
 		return rd, fmt.Errorf("missing required --nonce")
 	}
-	if len(nonce) > 64 {
-		return rd, fmt.Errorf("nonce is %d bytes; report_data is fixed 64 bytes (max 64, not hashed)", len(nonce))
+	nonceB := []byte(nonce)
+	if len(nonceB) > maxNonceBytes {
+		return rd, fmt.Errorf("nonce is %d bytes; max is %d", len(nonceB), maxNonceBytes)
 	}
-	copy(rd[:], []byte(nonce))
+	if len(enclavePubKey) != enclavePubKeyBytes {
+		return rd, fmt.Errorf("enclave pubkey must be %d raw bytes, got %d", enclavePubKeyBytes, len(enclavePubKey))
+	}
+	h := sha256.New()
+	h.Write(nonceB)
+	h.Write(enclavePubKey)
+	h.Write([]byte(channelDomain))
+	digest := h.Sum(nil)
+	copy(rd[0:32], digest)
+	copy(rd[32:64], enclavePubKey)
 	return rd, nil
 }
 
@@ -83,10 +100,8 @@ func pemCert(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-// evidence builds the nonce-bound, self-contained third-party proof bundle from
-// a POST-verify attestation (the cert chain is populated by verify.SnpAttestation).
-// Every field is public attestation evidence — the chip-signed report and AMD's
-// public certificates — never keys, secrets, or user data.
+// evidence builds the channel-bound, self-contained third-party proof bundle
+// from a POST-verify attestation.
 func evidence(att *spb.Attestation) (map[string]any, error) {
 	reportBytes, err := abi.ReportToAbiBytes(att.GetReport())
 	if err != nil {
@@ -101,14 +116,9 @@ func evidence(att *spb.Attestation) (map[string]any, error) {
 		return nil, fmt.Errorf("marshal attestation proto: %w", err)
 	}
 	return map[string]any{
-		// Headline: a third party runs `go-sev-guest check -inform proto` on this
-		// to re-verify the AMD chain + report_data offline (AMD root is embedded
-		// in the tool, not taken from this bundle).
 		"attestation_proto_b64": base64.StdEncoding.EncodeToString(protoBytes),
-		// Raw ABI report (also checkable with `check -inform bin`).
-		"report_b64": base64.StdEncoding.EncodeToString(reportBytes),
-		// VCEK || ASK || ARK PEM bundle for human inspection.
-		"cert_chain_pem": pemCert(c.GetVcekCert()) + pemCert(c.GetAskCert()) + pemCert(c.GetArkCert()),
+		"report_b64":            base64.StdEncoding.EncodeToString(reportBytes),
+		"cert_chain_pem":        pemCert(c.GetVcekCert()) + pemCert(c.GetAskCert()) + pemCert(c.GetArkCert()),
 	}, nil
 }
 
@@ -139,14 +149,24 @@ func fail(format string, args ...any) {
 }
 
 func main() {
-	nonce := flag.String("nonce", "", "freshness nonce; raw bytes embedded in report_data (<= 64 bytes, not hashed)")
+	nonce := flag.String("nonce", "", "freshness nonce (UTF-8, <= 32 bytes)")
+	pubHex := flag.String("enclave-pubkey-hex", "", "raw enclave X25519 public key, hex-encoded (32 bytes)")
+	expectedMeas := flag.String("expected-measurement-hex", "", "optional: pin SEV-SNP launch measurement (hex); empty = no pin")
 	minBl := flag.Uint("min-tcb-bootloader", 0, "minimum SEV-SNP bootloader SVN (0-255)")
 	minTee := flag.Uint("min-tcb-tee", 0, "minimum SEV-SNP TEE SVN (0-255)")
 	minSnp := flag.Uint("min-tcb-snp", 0, "minimum SEV-SNP firmware SVN (0-255)")
 	minUcode := flag.Uint("min-tcb-microcode", 0, "minimum SEV-SNP microcode SVN (0-255)")
 	flag.Parse()
 
-	reportData, err := buildReportData(*nonce)
+	if *pubHex == "" {
+		fail("missing required --enclave-pubkey-hex")
+	}
+	pubKey, err := hex.DecodeString(*pubHex)
+	if err != nil {
+		fail("invalid --enclave-pubkey-hex: %v", err)
+	}
+
+	reportData, err := buildReportData(*nonce, pubKey)
 	if err != nil {
 		fail("%v", err)
 	}
@@ -155,9 +175,6 @@ func main() {
 		fail("%v", err)
 	}
 
-	// COLLECT the extended report (report + cert table where the hypervisor
-	// populated it). The quote provider prefers configfs-tsm and falls back to
-	// the /dev/sev-guest ioctl provider.
 	qp, err := sevclient.GetQuoteProvider()
 	if err != nil {
 		fail("no SEV-SNP quote provider (need /dev/sev-guest, container as root): %v", err)
@@ -170,10 +187,6 @@ func main() {
 		fail("collected attestation carries no report")
 	}
 
-	// VERIFY the AMD chain VCEK -> ASK -> ARK. DefaultOptions enables KDS cert
-	// fetching (with embedded AMD roots) to fill an empty in-report cert table;
-	// bound the fetch with an explicit timeout. Hard-fails if the chain cannot
-	// be built.
 	vopts := verify.DefaultOptions()
 	if rg, ok := vopts.Getter.(*trust.RetryHTTPSGetter); ok {
 		rg.Timeout = kdsFetchTimeout
@@ -182,9 +195,6 @@ func main() {
 		fail("verify cert chain (VCEK->ASK->ARK) failed: %v", err)
 	}
 
-	// VALIDATE: bind report_data to the nonce, require a sane guest policy
-	// (Debug MUST be off — a debuggable guest's memory is not protected), and
-	// enforce the TCB minimums. Measurement is left nil (not pinned).
 	vmpl0 := 0
 	valOpts := &validate.Options{
 		ReportData:       reportData[:],
@@ -193,8 +203,15 @@ func main() {
 		MinimumTCB:       minTCB,
 		MinimumLaunchTCB: minTCB,
 	}
+	if *expectedMeas != "" {
+		m, err := hex.DecodeString(*expectedMeas)
+		if err != nil {
+			fail("invalid --expected-measurement-hex: %v", err)
+		}
+		valOpts.Measurement = m
+	}
 	if err := validate.SnpAttestation(attestation, valOpts); err != nil {
-		fail("validate (report_data / policy / TCB) failed: %v", err)
+		fail("validate (report_data / policy / TCB / measurement) failed: %v", err)
 	}
 
 	out, err := verdict(attestation)
