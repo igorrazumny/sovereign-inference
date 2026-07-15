@@ -1,8 +1,22 @@
-# Deploying on a Confidential VM
+# Deploying the reference gateway
+
+## Lab (no confidential hardware)
+
+```bash
+# from repo root
+docker compose -f deploy/docker-compose.yml up --build
+curl -s localhost:8080/health
+```
+
+Uses the in-process mock provider by default. For real keys, set
+`SOVEREIGN_USE_MOCK_PROVIDER=false` and the provider env vars in
+`docker-compose.yml` / `.env`.
+
+## Confidential VM (SEV-SNP)
 
 This directory shows the shape of a confidential-VM deployment. It is a
-reference, not a turnkey script — the environment-specific parts are marked
-`TODO`.
+reference, not a turnkey cloud script — the environment-specific parts are
+marked `TODO` in `startup-script.sh`.
 
 ## The shape
 

@@ -8,8 +8,17 @@ correlation. Interactive docs are served at `/docs` (Swagger) and `/redoc`.
 Liveness. Never touches the model backend.
 
 ```json
-{ "status": "ok", "service": "sovereign-inference-gateway", "version": "0.1.0" }
+{ "status": "ok", "service": "sovereign-inference-gateway", "version": "0.2.0" }
 ```
+
+## `GET /v1/models`
+
+Pinned model catalog (canonical name → provider + model id).
+
+## `GET /v1/debate/defaults`
+
+Default panel/moderator, style presets (`analysis`, `brainstorm`), and editable
+instruction bodies.
 
 ## `GET /health/models`
 
@@ -51,23 +60,31 @@ yourself (`docs/verify-it-yourself.md`).
   "mode": "single",            // "single" | "debate"
   "model": "oss-large",        // single mode; defaults to the first default-panel model
   "panel": ["oss-large", "oss-reasoning", "oss-mixture"],  // debate mode; optional
-  "moderator": "oss-frontier", // debate mode; optional
-  "revision_rounds": 1,        // debate mode; 0..5
+  "moderator": "oss-frontier", // debate mode; optional; "none" skips synthesis
+  "revision_rounds": 1,        // debate mode; 0..10; null → style default
+  "debate_style": "analysis",  // "analysis" | "brainstorm"
+  "return_individual": false,  // include per-panelist final positions
+  "round_instructions": null,  // optional { "1": "...", "2": "..." }
+  "moderator_instruction": null,
   "max_tokens": 4096
 }
 ```
+
+If `SOVEREIGN_API_KEY` is set, send `Authorization: Bearer <key>` (attestation
+stays public).
 
 **single** → `{ "mode": "single", "model", "response", "elapsed_s" }`
 
 **debate** → `{ "mode": "debate", "response", "moderator", "panel",
 "revision_rounds", "positions": [ { "model", "source_round", "response" } ],
-"elapsed_s" }`
+"elapsed_s", ...telemetry }`
 
-Errors: `400` bad mode or unknown model; `422` request validation
-(e.g. `revision_rounds` out of range); `502` all panelists failed / the
-moderator could not synthesize / the single model call failed. A debate never
-returns a hollow answer: if the whole panel or the moderator fails, it is a 502,
-not an empty `response`.
+With `moderator: "none"` there is no `response` field; `individual_responses`
+holds the final round.
+
+Errors: `400` bad mode / unknown model / bad debate params / duplicate panel;
+`401` missing/invalid API key; `422` request validation; `502` all panelists
+failed / the moderator could not synthesize / the single model call failed.
 
 ## Confidential history
 

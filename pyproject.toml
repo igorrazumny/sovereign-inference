@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sovereign-inference"
-version = "0.1.0"
-description = "Operator-blind AI inference gateway: confidential-VM serving, verifiable hardware attestation, and multi-model debate."
+version = "0.2.0"
+description = "Operator-blind AI inference gateway: confidential-VM serving, verifiable hardware attestation, multi-provider routing, and multi-model debate."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

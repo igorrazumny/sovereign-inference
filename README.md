@@ -1,9 +1,10 @@
 # sovereign-inference
 
-A reference implementation of **operator-blind AI inference**: an inference
-gateway that runs inside an AMD SEV-SNP Confidential VM, terminates TLS *inside*
-the enclave, exposes a **third-party-verifiable attestation** endpoint, and runs
-a **multi-model debate** across open-weight models.
+A **working reference implementation** of **operator-blind AI inference**: an
+inference gateway that runs inside an AMD SEV-SNP Confidential VM, terminates
+TLS *inside* the enclave, exposes a **third-party-verifiable attestation**
+endpoint, runs a **production-shaped multi-model debate**, and ships
+**confidential history** with an attested key channel.
 
 The idea it exists to make concrete: for AI inference to be *sovereign*, it is
 not enough for the data to be encrypted at rest and in transit and to sit in the
@@ -12,92 +13,115 @@ machine's memory — so the questions that decide sovereignty are *who can read
 that memory* and *can the customer verify the answer*. This gateway is built so
 the operator cannot, and the customer can check.
 
-It is drawn from the production system behind [coldvault.ai](https://coldvault.ai)
-(architecture: [architecture.coldvault.ai](https://architecture.coldvault.ai);
-multi-model benchmark: [benchmark.coldvault.ai](https://benchmark.coldvault.ai)),
-but is a clean, self-contained reference — a starting point, not a turnkey
-product. You bring your own cloud project, models, and operational judgment.
+It is a polished, public subset of the architecture behind
+[coldvault.ai](https://coldvault.ai)
+([architecture.coldvault.ai](https://architecture.coldvault.ai);
+[benchmark.coldvault.ai](https://benchmark.coldvault.ai)) — **not** a claim that
+every production hop is finished, and **not** a dump of fleet internals. You
+bring your own cloud project, API keys or open-weight cluster, and operational
+judgment.
 
-## What's here
+See [SOFTWARE_AVAILABILITY.md](SOFTWARE_AVAILABILITY.md) for the formal
+availability statement suitable for journal / Zenodo deposit.
 
-**Confidential history + in-enclave search — the interesting part.** Persistent
-conversation history that is stored centrally, shared across confidential VMs,
-and semantically searchable, while the operator can read none of it. The user's
-key is derived from their passphrase and delivered to the enclave only over an
-*attested* X25519 channel; history and its embeddings are sealed
-(AES-256-GCM) so the shared store holds ciphertext only; embeddings and search
-run *inside* the enclave. This is the "hard once it's encrypted" subsystem the
-whole reference exists to show — `src/sovereign_inference_gateway/history/`, with
-the full key model and threat model in
-[`docs/encrypted-history.md`](docs/encrypted-history.md).
+## What's here (v0.2)
 
-**The rest of the working code — real, tested, runnable:**
+### Working, tested code
 
-- `src/sovereign_inference_gateway/` — the FastAPI gateway (`/health`,
-  `/health/models`, `/v1/attestation`, `/v1/inference` single + debate, plus the
-  session + `/v1/history*` endpoints above), the debate engine, a version-pinned
-  model registry, a provider layer with retry/backoff and an in-process mock,
-  typed config, and structured logging + per-model metrics. API reference in
-  [`docs/api.md`](docs/api.md).
-- `src/sovereign_inference_client/` — a customer-side verifier and the
-  `verify-attestation` CLI that generates a fresh nonce, fetches the gateway's
-  attestation, and re-checks it against AMD's chain. This is the whole thesis
-  made runnable: [`docs/verify-it-yourself.md`](docs/verify-it-yourself.md).
-- `attestation/snp-verifier/` — a standalone Go verifier that collects a
-  nonce-bound SEV-SNP report and verifies the AMD chain (VCEK → ASK → ARK)
-  locally, emitting evidence a third party re-checks offline. The load-bearing,
-  verify-it-yourself piece.
-- `tests/` — a pytest suite (envelope crypto + tamper rejection, the attested
-  DEK wrap, encrypted store + cross-VM sharing, embeddings + semantic search, the
-  history API, registry, debate mechanics, provider retry, config, key custody,
-  the client verifier) plus Go unit tests. CI in
-  [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs lint, type-check,
-  and both suites.
-- `deploy/` — the confidential-VM deployment shape: a single image with nginx
-  terminating TLS inside the enclave, plus a genericized startup script. The
-  load balancer must be Layer-4 passthrough so it never sees plaintext.
+| Component | What it does |
+|-----------|----------------|
+| **Debate engine** | Round 1 independent answers → R revision rounds with anonymized peer cross-exposure → moderator synthesis. Styles: `analysis`, `brainstorm`. `moderator: "none"` returns positions only. Parameterized instructions (platform REQ-058 shape). |
+| **Multi-provider routing** | Anthropic Messages API, OpenAI, Gemini OpenAPI, xAI, Moonshot, DashScope, RedPill, plus generic OpenAI-compatible for self-hosted open weights. |
+| **Pinned registry** | Canonical names (`anthropic-opus`, `openai-gpt`, `oss-large`, …) map to **pinned** model ids — never `latest`. |
+| **Attestation** | Nonce-bound SEV-SNP report; enclave X25519 public key bound into `report_data`; optional measurement pin; offline AMD chain tooling. |
+| **Confidential history** | Passphrase-derived DEK over attested channel; sealed store; in-enclave search. |
+| **Optional API key** | `SOVEREIGN_API_KEY` protects `/v1/*` except attestation. |
+| **Deploy** | Docker image + L4 TLS-in-enclave shape; `docker compose` for lab; CVM startup sketch. |
 
-**Documented designs** — the harder, end-to-end pieces, written up in `docs/`
-with typed interfaces in `keycustody.py` rather than faked:
+### Documented designs (not claimed done)
 
-- [`design-key-custody.md`](docs/design-key-custody.md) — why you cannot use the
-  cloud's managed key store for the boundary key, and the enclave-held /
-  customer-released target.
-- [`design-attested-links.md`](docs/design-attested-links.md) — mutually
-  attested TLS on every internal hop.
-- [`design-confidential-gpu.md`](docs/design-confidential-gpu.md) — extending the
-  boundary to the GPUs, with the honest single-GPU-vs-NVLink limits.
-- [`threat-model.md`](docs/threat-model.md) — what confidential computing does
-  and does not remove from the trust base.
+- [`docs/design-key-custody.md`](docs/design-key-custody.md) — enclave-held edge key
+- [`docs/design-attested-links.md`](docs/design-attested-links.md) — interior aTLS
+- [`docs/design-confidential-gpu.md`](docs/design-confidential-gpu.md) — GPU TEEs / NVLink honesty
+- [`docs/threat-model.md`](docs/threat-model.md)
 
-A reference chat UI that exercises the confidential-history subsystem —
-establishing the attested session in the browser (real WebCrypto X25519 key
-agreement), showing the attestation/trust state, and searching your encrypted
-history in-enclave — lives in the [`chat/`](chat/) directory of this repository.
+A reference chat UI for the history path lives in [`chat/`](chat/).
 
-## Run it locally
+## Quick start
 
-```
-make setup                    # venv + editable install (dev extras)
-make test                     # lint + type-check are `make all`
-make run                      # gateway on :8080 against the in-process mock provider
+```bash
+make setup
+make test
+make run          # mock provider on :8080
 ```
 
-```
+```bash
 curl -s localhost:8080/health
+curl -s localhost:8080/v1/models | head
+curl -s localhost:8080/v1/debate/defaults | head
 
 curl -s localhost:8080/v1/inference -H 'content-type: application/json' -d '{
   "prompt": "Explain confidential computing in two sentences.",
   "mode": "debate",
+  "revision_rounds": 1,
+  "return_individual": true
+}'
+```
+
+### Real providers (disable mock)
+
+```bash
+export SOVEREIGN_USE_MOCK_PROVIDER=false
+export ANTHROPIC_API_KEY=...
+export OPENAI_API_KEY=...
+export GOOGLE_API_KEY=...
+export XAI_API_KEY=...
+# optional: MOONSHOT_API_KEY, DASHSCOPE_API_KEY
+
+curl -s localhost:8080/v1/inference -H 'content-type: application/json' -d '{
+  "prompt": "Should sovereign cloud customers demand customer-verifiable attestation for managed inference?",
+  "mode": "debate",
+  "panel": ["anthropic-opus", "openai-gpt", "google-gemini"],
+  "moderator": "xai-grok",
+  "debate_style": "analysis",
   "revision_rounds": 1
 }'
 ```
 
-To serve real models, point `SOVEREIGN_MODEL_BASE_URL` at any OpenAI-compatible
-endpoint (see [`.env.example`](.env.example)). The `/v1/attestation` endpoint
-requires a real SEV-SNP CVM with `/dev/sev-guest`; see
-[`docs/verify-it-yourself.md`](docs/verify-it-yourself.md) to verify a running
-gateway from the outside.
+### Open-weight cluster
+
+```bash
+export SOVEREIGN_USE_MOCK_PROVIDER=false
+export SOVEREIGN_MODEL_BASE_URL=https://your-vllm.example
+export SOVEREIGN_MODEL_API_KEY=optional
+# panel defaults to oss-large / oss-reasoning / oss-mixture / oss-frontier
+```
+
+### Docker (lab)
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build
+```
+
+### Confidential VM
+
+See [`deploy/README.md`](deploy/README.md). Load balancer must be **L4 passthrough**;
+TLS terminates in-guest. Verify attestation with
+[`docs/verify-it-yourself.md`](docs/verify-it-yourself.md).
+
+## API surface
+
+| Method | Path | Notes |
+|--------|------|--------|
+| GET | `/health` | liveness |
+| GET | `/health/models` | call metrics |
+| GET | `/v1/models` | pinned catalog |
+| GET | `/v1/debate/defaults` | style presets |
+| GET | `/v1/attestation?nonce=` | public; channel-bound SNP |
+| POST | `/v1/inference` | `mode=single\|debate` |
+| * | `/v1/session`, `/v1/history*` | confidential history |
+
+Full shapes: [`docs/api.md`](docs/api.md).
 
 ## License
 

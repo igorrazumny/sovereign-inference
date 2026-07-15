@@ -23,6 +23,15 @@ def _settings(**kw) -> Settings:
     return Settings(**base)
 
 
+def _provider(settings: Settings | None = None) -> OpenAICompatibleProvider:
+    s = settings or _settings()
+    return OpenAICompatibleProvider(
+        base_url=s.model_base_url or "https://serving.internal",
+        api_key=None,
+        settings=s,
+    )
+
+
 def _completion(text: str) -> dict:
     return {"choices": [{"message": {"content": text}}]}
 
@@ -30,7 +39,7 @@ def _completion(text: str) -> dict:
 @respx.mock
 def test_openai_provider_happy_path():
     route = respx.post(URL).mock(return_value=httpx.Response(200, json=_completion("hi")))
-    out = OpenAICompatibleProvider(_settings()).complete(ENTRY, "sys", "user", 128)
+    out = _provider().complete(ENTRY, "sys", "user", 128)
     assert out == "hi"
     sent = route.calls.last.request
     body = sent.content.decode()
@@ -45,7 +54,7 @@ def test_openai_provider_retries_5xx_then_succeeds():
             httpx.Response(200, json=_completion("recovered")),
         ]
     )
-    out = OpenAICompatibleProvider(_settings(provider_retries=2)).complete(ENTRY, "s", "u", 16)
+    out = _provider(_settings(provider_retries=2)).complete(ENTRY, "s", "u", 16)
     assert out == "recovered"
     assert route.call_count == 2
 
@@ -54,20 +63,20 @@ def test_openai_provider_retries_5xx_then_succeeds():
 def test_openai_provider_does_not_retry_4xx():
     route = respx.post(URL).mock(return_value=httpx.Response(400, text="bad request"))
     with pytest.raises(ProviderError, match="400"):
-        OpenAICompatibleProvider(_settings(provider_retries=3)).complete(ENTRY, "s", "u", 16)
-    assert route.call_count == 1  # a 4xx is not retried
+        _provider(_settings(provider_retries=3)).complete(ENTRY, "s", "u", 16)
+    assert route.call_count == 1
 
 
 @respx.mock
 def test_openai_provider_empty_content_raises():
     respx.post(URL).mock(return_value=httpx.Response(200, json={"choices": []}))
     with pytest.raises(ProviderError, match="no choices"):
-        OpenAICompatibleProvider(_settings()).complete(ENTRY, "s", "u", 16)
+        _provider().complete(ENTRY, "s", "u", 16)
 
 
 def test_openai_provider_requires_base_url():
     with pytest.raises(ProviderError, match="MODEL_BASE_URL"):
-        OpenAICompatibleProvider(Settings()).complete(ENTRY, "s", "u", 16)
+        provider_for(ENTRY, Settings(use_mock_provider=False, model_base_url=None))
 
 
 def test_mock_provider_is_deterministic():
